@@ -38,8 +38,8 @@ import (
 
 // mainnetTestHead is past every block-numbered setting IncentivMainnetChainConfig
 // carries, so a disagreement about one of them is a disagreement about history rather
-// than about a block still ahead of the node. mainnetEarlyHead is below both irregular
-// state change heights (2429000 is the lower one) and above the settings at block 0.
+// than about a block still ahead of the node. mainnetEarlyHead is below every irregular
+// state change height (2429000 is the lowest) and above the settings at block 0.
 const (
 	mainnetTestHead  = uint64(9_000_000)
 	mainnetEarlyHead = uint64(1_000_000)
@@ -568,6 +568,7 @@ func TestBundledConfigNotAdoptedAcrossHistoricalForks(t *testing.T) {
 		{"fastBlock", func(c *params.ChainConfig) { c.FastBlock = nil }},
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
+		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
 		// Not only a missing setting: one that is set to a different block has to
 		// stop the adoption too, which nil-only cases would never exercise.
 		{"fastBlock moved", func(c *params.ChainConfig) { c.FastBlock = big.NewInt(999_999) }},
@@ -613,6 +614,7 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	stored.MinBaseFeeChangeHeight = nil
 	stored.IrregularStateChangeHeight = nil
 	stored.IrregularStateChangeHeight2 = nil
+	stored.IrregularStateChangeHeight3 = nil
 
 	db := rawdb.NewMemoryDatabase()
 	tdb := trie.NewDatabase(db)
@@ -636,6 +638,9 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	if got.IrregularStateChangeHeight2 == nil {
 		t.Error("irregularStateChangeHeight2 was not adopted, so a future correction height would not reach a flagless node below it")
 	}
+	if got.IrregularStateChangeHeight3 == nil {
+		t.Error("irregularStateChangeHeight3 was not adopted, so a future correction height would not reach a flagless node below it")
+	}
 
 	// The same configuration, once the head is past those blocks, is a disagreement
 	// about history and must be refused. Without that contrast this test would pass
@@ -653,7 +658,7 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no-flag start failed: %v", err)
 	}
-	if got.WebAuthnStrictTime != nil || got.MinBaseFeeBlock != nil || got.IrregularStateChangeHeight2 != nil {
+	if got.WebAuthnStrictTime != nil || got.MinBaseFeeBlock != nil || got.IrregularStateChangeHeight2 != nil || got.IrregularStateChangeHeight3 != nil {
 		t.Error("with the head past those blocks the bundled config was adopted anyway")
 	}
 }
@@ -720,6 +725,7 @@ func TestConfigOrStoredAnswersForTheOverrides(t *testing.T) {
 		{"fastBlock", func(c *params.ChainConfig) { c.FastBlock = nil }},
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
+		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			disagreeing := stored
