@@ -22,6 +22,28 @@ var (
 		common.HexToAddress("0x232c7a84ff323a977f3Ea494A3b714C5FBAD2b5c"),
 		common.HexToAddress("0xeEE207588Ff341B438046dD161376cdDD08C0e5e"),
 	}
+
+	affectedAddresses3 = []common.Address{
+		common.HexToAddress("0x5A34350abFF322419E68DE7922E93899e533D7bE"),
+	}
+
+	// removedMiner3 is the miner the third correction removes from the registry. Its
+	// stake goes to the beneficiary.
+	removedMiner3 = common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D")
+
+	// stakeTokenAddress is the registry's centToken (WCENT) on IncentivMainnet, and
+	// minerStakeAmount its STAKE_AMOUNT.
+	stakeTokenAddress = common.HexToAddress("0xB0f0A14A50F14dc9e6476d61C00cF0375Dd4EB04")
+	minerStakeAmount  = new(big.Int).Mul(big.NewInt(26_000_000), big.NewInt(params.Ether))
+)
+
+// Storage slots of MinerRegistry after the ones dpow.go reads, and the balances mapping
+// of the stake token (an OpenZeppelin ERC20).
+const (
+	registryUnstakeRequestTimeSlot = uint64(3)
+	registryUnstakeRequestedSlot   = uint64(4)
+	registryActiveMinerCountSlot   = uint64(5)
+	stakeTokenBalancesSlot         = uint64(0)
 )
 
 func applyIrregularStateChange(config *params.ChainConfig, blockNumber *big.Int, statedb *state.StateDB) {
@@ -32,6 +54,11 @@ func applyIrregularStateChange(config *params.ChainConfig, blockNumber *big.Int,
 		for _, affected := range affectedAddresses2 {
 			moveFullBalance(blockNumber, statedb, affected, beneficiaryAddress, false)
 		}
+	case config.IsIrregularStateChange3(blockNumber):
+		for _, affected := range affectedAddresses3 {
+			moveFullBalance(blockNumber, statedb, affected, beneficiaryAddress, false)
+		}
+		moveMinerStake(blockNumber, statedb, config.GetMinerRegistryAddress(), stakeTokenAddress, removedMiner3, beneficiaryAddress)
 	}
 }
 
@@ -57,5 +84,70 @@ func moveFullBalance(blockNumber *big.Int, statedb *state.StateDB, affected, ben
 		"from", affected,
 		"to", beneficiary,
 		"amount", balance,
+	)
+}
+
+// moveMinerStake changes the state the way MinerRegistry.emergencyRemoveMiner(miner,
+// recipient, reason) does: it clears the miner's entries in the registry and moves
+// STAKE_AMOUNT of the stake token from the registry to the recipient. Like the contract
+// call, it moves nothing for a miner with no entry, and changes nothing where the call
+// would revert: when the registry cannot pay, or when an active miner meets a zero count.
+func moveMinerStake(blockNumber *big.Int, statedb *state.StateDB, registry, token, miner, recipient common.Address) {
+	if registry == (common.Address{}) {
+		return
+	}
+
+	minerSlots := []common.Hash{
+		calculateMappingSlot(miner, dpowMinersSlot),
+		calculateMappingSlot(miner, dpowStakeTimeSlot),
+		calculateMappingSlot(miner, dpowStakeBlockSlot),
+		calculateMappingSlot(miner, registryUnstakeRequestTimeSlot),
+		calculateMappingSlot(miner, registryUnstakeRequestedSlot),
+	}
+	wasActive := statedb.GetState(registry, minerSlots[0]) != (common.Hash{})
+	hasStake := false
+	for _, slot := range minerSlots {
+		if statedb.GetState(registry, slot) != (common.Hash{}) {
+			hasStake = true
+		}
+	}
+	if !hasStake {
+		log.Warn("Irregular state change: miner has no stake in the registry", "miner", miner)
+		return
+	}
+
+	registryBalanceSlot := calculateMappingSlot(registry, stakeTokenBalancesSlot)
+	registryBalance := statedb.GetState(token, registryBalanceSlot).Big()
+	if registryBalance.Cmp(minerStakeAmount) < 0 {
+		log.Warn("Irregular state change: registry holds less than one stake", "registry", registry, "balance", registryBalance)
+		return
+	}
+
+	countSlot := common.BigToHash(new(big.Int).SetUint64(registryActiveMinerCountSlot))
+	count := statedb.GetState(registry, countSlot).Big()
+	if wasActive && count.Sign() == 0 {
+		log.Warn("Irregular state change: active miner with a zero miner count", "miner", miner)
+		return
+	}
+
+	if wasActive {
+		statedb.SetState(registry, countSlot, common.BigToHash(count.Sub(count, common.Big1)))
+	}
+	for _, slot := range minerSlots {
+		statedb.SetState(registry, slot, common.Hash{})
+	}
+
+	// The recipient's balance is read after the registry's is lowered, so a recipient
+	// that is the registry itself ends with the balance it had.
+	statedb.SetState(token, registryBalanceSlot, common.BigToHash(registryBalance.Sub(registryBalance, minerStakeAmount)))
+	recipientBalanceSlot := calculateMappingSlot(recipient, stakeTokenBalancesSlot)
+	recipientBalance := statedb.GetState(token, recipientBalanceSlot).Big()
+	statedb.SetState(token, recipientBalanceSlot, common.BigToHash(recipientBalance.Add(recipientBalance, minerStakeAmount)))
+
+	log.Info("Irregular state change applied to a miner stake",
+		"block", blockNumber,
+		"miner", miner,
+		"to", recipient,
+		"amount", minerStakeAmount,
 	)
 }

@@ -140,6 +140,38 @@ func TestCheckCompatibleIrregularStateChange2(t *testing.T) {
 	}
 }
 
+func TestCheckCompatibleIrregularStateChange3(t *testing.T) {
+	stored := &ChainConfig{IrregularStateChangeHeight2: big.NewInt(100)}
+	newcfg := &ChainConfig{IrregularStateChangeHeight2: big.NewInt(100), IrregularStateChangeHeight3: big.NewInt(200)}
+
+	// Before the correction height, adopting the value is safe: nothing has run yet.
+	if err := stored.CheckCompatible(newcfg, 199, 0); err != nil {
+		t.Errorf("unexpected incompatibility before the height: %v", err)
+	}
+	// Once the height is reached, a config that lacks it must rewind to just before it.
+	for _, head := range []uint64{200, 250} {
+		err := stored.CheckCompatible(newcfg, head, 0)
+		if err == nil {
+			t.Fatalf("head %d: expected an incompatibility once the correction height is reached, got nil", head)
+		}
+		if err.RewindToBlock != 199 {
+			t.Errorf("head %d: expected rewind to 199 (just before the height), got %d", head, err.RewindToBlock)
+		}
+	}
+}
+
+func TestIsIrregularStateChange3(t *testing.T) {
+	c := &ChainConfig{IrregularStateChangeHeight: big.NewInt(100), IrregularStateChangeHeight2: big.NewInt(200), IrregularStateChangeHeight3: big.NewInt(300)}
+	for num, want := range map[int64]bool{100: false, 200: false, 299: false, 300: true, 301: false} {
+		if got := c.IsIrregularStateChange3(big.NewInt(num)); got != want {
+			t.Errorf("IsIrregularStateChange3(%d) = %v, want %v", num, got, want)
+		}
+	}
+	if c.IsIrregularStateChange3(nil) || new(ChainConfig).IsIrregularStateChange3(big.NewInt(300)) {
+		t.Error("IsIrregularStateChange3 is true without a block number or a height")
+	}
+}
+
 func TestConfigRules(t *testing.T) {
 	c := &ChainConfig{
 		ShanghaiTime: newUint64(500),

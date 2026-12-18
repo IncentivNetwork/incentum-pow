@@ -316,6 +316,149 @@ func TestMinerSignatureUnlistedCoinbase(t *testing.T) {
 	}
 }
 
+// A later epoch that lists a coinbase with a signer nobody holds shuts that coinbase out from
+// its threshold on: the key that signed for it until then makes neither the crossing block nor
+// any block after it, while a coinbase the epoch keeps crosses and carries on.
+func TestMinerSignatureShutOutCoinbase(t *testing.T) {
+	var (
+		kept, _     = crypto.GenerateKey()
+		keptAddr    = crypto.PubkeyToAddress(kept.PublicKey)
+		stranger, _ = crypto.GenerateKey()
+		nobody      = common.HexToAddress("0x000000000000000000000000000000000000dEaD")
+	)
+	build := func(threshold func(parentTD *big.Int) *big.Int) *minerSigFixture {
+		f := newMinerSigFixture(t)
+		first := &f.chain.config.MinerSignerEpochs[0]
+		first.TD = new(big.Int).Set(params.MinimumDifficulty)
+		first.Signers[keptAddr] = keptAddr
+		f.signParent()
+		f.chain.config.MinerSignerEpochs = append(f.chain.config.MinerSignerEpochs, params.MinerSignerEpoch{
+			TD:      threshold(f.chain.tds[f.parent.Hash()]),
+			Signers: map[common.Address]common.Address{f.coinbase: nobody, keptAddr: keptAddr},
+		})
+		if err := f.chain.config.CheckMinerSignerConfig(); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	next := func(parentTD *big.Int) *big.Int { return new(big.Int).Add(parentTD, common.Big1) }
+	by := func(f *minerSigFixture, parent *types.Header, coinbase common.Address, key *ecdsa.PrivateKey) *types.Header {
+		header := f.child(parent)
+		header.Coinbase = coinbase
+		f.sign(header, key)
+		return header
+	}
+	refused := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, consensus.ErrInvalidMinerSignature) || !strings.Contains(err.Error(), "needs "+nobody.Hex()) {
+			t.Fatalf("got %v, want %v naming %s", err, consensus.ErrInvalidMinerSignature, nobody.Hex())
+		}
+	}
+	// One below the threshold the old key still signs, as it has to for the blocks mined so far.
+	f := build(func(parentTD *big.Int) *big.Int { return new(big.Int).Mul(parentTD, big.NewInt(100)) })
+	if err := f.engine.VerifyHeader(f.chain, by(f, f.parent, f.coinbase, f.key), false); err != nil {
+		t.Fatalf("below the threshold: %v", err)
+	}
+	// The crossing block: not with the old key, and not with a key of anyone else's.
+	f = build(next)
+	refused(t, f.engine.VerifyHeader(f.chain, by(f, f.parent, f.coinbase, f.key), false))
+	refused(t, f.engine.VerifyHeader(f.chain, by(f, f.parent, f.coinbase, kept), false))
+	// A coinbase the epoch keeps makes it with its own key.
+	crossing := by(f, f.parent, keptAddr, kept)
+	if err := f.engine.VerifyHeader(f.chain, crossing, false); err != nil {
+		t.Fatalf("crossing by a kept coinbase: %v", err)
+	}
+	f.chain.headers[crossing.Hash()] = crossing
+	f.chain.tds[crossing.Hash()] = new(big.Int).Add(f.chain.tds[f.parent.Hash()], crossing.Difficulty)
+	// Past the threshold the old key stays out, and the others mine on.
+	refused(t, f.engine.VerifyHeader(f.chain, by(f, crossing, f.coinbase, f.key), false))
+	if err := f.engine.VerifyHeader(f.chain, by(f, crossing, keptAddr, kept), false); err != nil {
+		t.Fatalf("kept coinbase past the threshold: %v", err)
+	}
+	if err := f.engine.VerifyHeader(f.chain, by(f, crossing, crypto.PubkeyToAddress(stranger.PublicKey), stranger), false); err != nil {
+		t.Fatalf("unlisted coinbase past the threshold: %v", err)
+	}
+	// A parent exactly at the threshold has crossed, so its child is past it too.
+	f = build(func(parentTD *big.Int) *big.Int { return new(big.Int).Set(parentTD) })
+	refused(t, f.engine.VerifyHeader(f.chain, by(f, f.parent, f.coinbase, f.key), false))
+}
+
+// The mainnet epochs, read at the total difficulty of block 7378705 and above it. Block 7378706
+// crosses into the second epoch whatever its difficulty, so the removed coinbase needs a signer
+// nobody holds for it, an unlisted coinbase cannot make it, and the three producers that are
+// kept sign with their own keys as before.
+func TestMinerSignatureMainnetSecondEpoch(t *testing.T) {
+	var (
+		config  = params.IncentivMainnetChainConfig
+		engine  = &Ethash{config: Config{PowMode: ModeNormal}}
+		headTD  = big.NewInt(2_465_711_310_111_225)
+		removed = common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D")
+		nobody  = common.HexToAddress("0x000000000000000000000000000000000000dEaD")
+		kept    = []common.Address{
+			common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"),
+			common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"),
+			common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"),
+		}
+		key, _ = crypto.GenerateKey()
+		own    = crypto.PubkeyToAddress(key.PublicKey)
+	)
+	// check signs a header of the given coinbase and difficulty with a key of the test's own
+	// and returns what the rule says about it at parentTD plus that difficulty.
+	check := func(coinbase common.Address, parentTD *big.Int, difficulty int64) error {
+		header := &types.Header{
+			UncleHash:  types.EmptyUncleHash,
+			Coinbase:   coinbase,
+			Difficulty: big.NewInt(difficulty),
+			Number:     big.NewInt(7378706),
+			GasLimit:   30_000_000,
+		}
+		digest, err := engine.minerSignatureHash(config.ChainID, header, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Extra, err = crypto.Sign(digest[:], key); err != nil {
+			t.Fatal(err)
+		}
+		return engine.VerifyMinerSignature(config, header, new(big.Int).Add(parentTD, header.Difficulty))
+	}
+	needs := func(t *testing.T, err error, signer common.Address) {
+		t.Helper()
+		if !errors.Is(err, consensus.ErrInvalidMinerSignature) || !strings.Contains(err.Error(), "needs "+signer.Hex()) {
+			t.Fatalf("got %v, want %v naming %s", err, consensus.ErrInvalidMinerSignature, signer.Hex())
+		}
+	}
+	// Block 7378705 had difficulty 7894168. A block that comes long after its parent drops by
+	// 99 steps of 1/2048, to 7512622, and the lowest a block can have is the minimum difficulty.
+	const headDifficulty = 7894168
+	belowHead := new(big.Int).Sub(headTD, big.NewInt(headDifficulty))
+	for _, difficulty := range []int64{1, params.MinimumDifficulty.Int64(), 7512622, headDifficulty, 2 * headDifficulty} {
+		needs(t, check(removed, headTD, difficulty), nobody)
+		for _, producer := range kept {
+			needs(t, check(producer, headTD, difficulty), producer)
+		}
+		err := check(own, headTD, difficulty)
+		if !errors.Is(err, consensus.ErrInvalidMinerSignature) || !strings.Contains(err.Error(), "cannot cross the threshold") {
+			t.Fatalf("unlisted coinbase crossing with difficulty %d: %v", difficulty, err)
+		}
+		// On top of a block past the threshold the removed coinbase stays out, and an unlisted
+		// one signs for itself as under the first epoch.
+		past := new(big.Int).Add(headTD, big.NewInt(difficulty))
+		needs(t, check(removed, past, difficulty), nobody)
+		if err := check(own, past, difficulty); err != nil {
+			t.Fatalf("unlisted coinbase past the threshold with difficulty %d: %v", difficulty, err)
+		}
+	}
+	// A fork that leaves block 7378704 crosses as soon as it is heavier than block 7378705.
+	needs(t, check(removed, belowHead, headDifficulty+1), nobody)
+	// At that block's total difficulty or below, the first epoch still applies: the blocks
+	// mined so far stay valid, the removed coinbase's among them.
+	needs(t, check(removed, belowHead, headDifficulty), removed)
+	needs(t, check(removed, belowHead, 1), removed)
+	if err := check(own, belowHead, headDifficulty); err != nil {
+		t.Fatalf("unlisted coinbase below the threshold: %v", err)
+	}
+}
+
 // Every field the seal covers has to be covered by the signature too. A signature taken
 // from a block of the listed signer must not validate anything else.
 func TestMinerSignatureCoversHeader(t *testing.T) {
