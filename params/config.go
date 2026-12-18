@@ -347,12 +347,25 @@ var (
 		// The fleet's four producers sign with their own coinbase keys and are listed so that
 		// each can make the crossing block. The threshold is the head's total difficulty on
 		// 2026-11-12 at 11:29 UTC plus 19.5 hours of mining at 1.175e10 an hour, so the
-		// crossing comes at about 07:00 UTC on 2026-11-13. Once crossed, keep this epoch as
+		// crossing comes at about 07:00 UTC on 2026-11-13. Once crossed, keep an epoch as
 		// it is: a node syncing from scratch verifies history against it.
 		MinerSignerEpochs: []MinerSignerEpoch{{
 			TD: big.NewInt(2_455_690_300_000_000),
 			Signers: map[common.Address]common.Address{
 				common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D"): common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D"),
+				common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"): common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"),
+				common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"): common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"),
+				common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"): common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"),
+			},
+		}, {
+			// The second epoch retires the coinbase the third irregular state change removes
+			// from the registry. It is listed with a signer nobody holds, so from the
+			// threshold on no block with that coinbase is valid; the other three keep their
+			// own keys. The threshold is one above the total difficulty of block 7378705, so
+			// block 7378706 crosses it and only these three can make it.
+			TD: big.NewInt(2_465_711_310_111_226),
+			Signers: map[common.Address]common.Address{
+				common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D"): common.HexToAddress("0x000000000000000000000000000000000000dEaD"),
 				common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"): common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"),
 				common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"): common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"),
 				common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"): common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"),

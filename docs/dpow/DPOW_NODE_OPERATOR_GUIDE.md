@@ -258,10 +258,10 @@ From the miner signature release on, `minerSignerEpochs` lists each epoch's `td`
 "$GETH" attach --exec 'JSON.stringify(admin.nodeInfo.protocols.eth.config.minerSignerEpochs)' "$DATADIR/geth.ipc"
 ```
 
-On mainnet a correct build prints exactly this line, the threshold and the four producers, each its own signer:
+On mainnet a correct build prints exactly this line. The first epoch has the four producers of the time, each its own signer. The second, from v1.11.14 on, lists `0x47d9…169d` with a signer nobody holds, so its blocks are rejected from that threshold on, and keeps the other three:
 
 ```
-"[{\"td\":2455690300000000,\"signers\":{\"0x47d994f172e3b124546804b2761fb9debad7169d\":\"0x47d994f172e3b124546804b2761fb9debad7169d\",\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\":\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\",\"0xb000b08374508deb5fba1824f337a97197fefb13\":\"0xb000b08374508deb5fba1824f337a97197fefb13\",\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\":\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\"}}]"
+"[{\"td\":2455690300000000,\"signers\":{\"0x47d994f172e3b124546804b2761fb9debad7169d\":\"0x47d994f172e3b124546804b2761fb9debad7169d\",\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\":\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\",\"0xb000b08374508deb5fba1824f337a97197fefb13\":\"0xb000b08374508deb5fba1824f337a97197fefb13\",\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\":\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\"}},{\"td\":2465711310111226,\"signers\":{\"0x47d994f172e3b124546804b2761fb9debad7169d\":\"0x000000000000000000000000000000000000dead\",\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\":\"0x9237f2e1e98c3ed9d5fd956bc111b96c3b38da92\",\"0xb000b08374508deb5fba1824f337a97197fefb13\":\"0xb000b08374508deb5fba1824f337a97197fefb13\",\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\":\"0xce3cc056a1dff0c9322c4b223e59e963ae18e65b\"}}]"
 ```
 
 `undefined` means a binary without the epoch, even if it reports the expected version: install the release named in the announcement, checked against its commit and SHA-256.
@@ -341,7 +341,7 @@ sudo journalctl -u incentum.service --since "15 min ago" | grep -cE 'invalid min
 ## 6. Post-upgrade checklist
 
 - [ ] `geth version` shows the expected release commit.
-- [ ] `minerSignerEpochs` shows the expected epoch: on mainnet the line in §4.5, `td` 2455690300000000 with the four producers.
+- [ ] `minerSignerEpochs` shows the expected epochs: on mainnet the line in §4.5, `td` 2455690300000000 with the four producers and `td` 2465711310111226 with `0x47d9…169d` signed for by `0x…dead`.
 - [ ] Service file passes the §3.1 hardening checklist.
 - [ ] geth's HTTP/WS RPC listens on `127.0.0.1` only and is not bound directly to a public interface; any external access is terminated by the reverse proxy (§3.1), which handles authentication / method filtering.
 - [ ] Node is synced (`eth.syncing == false`, `net.peerCount > 0`).

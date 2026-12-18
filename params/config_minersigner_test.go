@@ -138,26 +138,53 @@ func TestBundledMinerSignerEpochs(t *testing.T) {
 	if err := mainnet.CheckMinerSignerConfig(); err != nil {
 		t.Fatalf("mainnet: %v", err)
 	}
-	if len(mainnet.MinerSignerEpochs) != 1 {
-		t.Fatalf("mainnet has %d miner signer epochs, want one", len(mainnet.MinerSignerEpochs))
+	if len(mainnet.MinerSignerEpochs) != 2 {
+		t.Fatalf("mainnet has %d miner signer epochs, want two", len(mainnet.MinerSignerEpochs))
 	}
-	if td := mainnet.MinerSignerEpochs[0].TD; td.Cmp(big.NewInt(2_455_690_300_000_000)) != 0 {
-		t.Fatalf("mainnet epoch at %v, want 2455690300000000", td)
-	}
-	producers := []common.Address{
-		common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D"),
-		common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"),
-		common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"),
-		common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"),
-	}
-	signers := mainnet.MinerSignerEpochs[0].Signers
-	if len(signers) != len(producers) {
-		t.Fatalf("mainnet epoch lists %d signers, want %d", len(signers), len(producers))
-	}
-	for _, producer := range producers {
-		if signers[producer] != producer {
-			t.Errorf("mainnet epoch lists %s for %s, want itself", signers[producer], producer)
+	// The first epoch lists the four producers of the time for themselves. The second, one
+	// above the total difficulty of block 7378705, lists the coinbase removed at block
+	// 7378706 with a signer nobody holds and keeps the other three.
+	var (
+		removed   = common.HexToAddress("0x47D994f172e3b124546804B2761Fb9deBad7169D")
+		nobody    = common.HexToAddress("0x000000000000000000000000000000000000dEaD")
+		producers = []common.Address{
+			removed,
+			common.HexToAddress("0xCe3Cc056a1DfF0C9322C4B223e59E963AE18E65B"),
+			common.HexToAddress("0xB000b08374508dEB5FbA1824F337a97197fefb13"),
+			common.HexToAddress("0x9237f2e1E98C3ED9d5fd956BC111b96C3B38dA92"),
 		}
+	)
+	for i, want := range []struct {
+		td      int64
+		signers map[common.Address]common.Address
+	}{
+		{2_455_690_300_000_000, map[common.Address]common.Address{removed: removed}},
+		{2_465_711_310_111_226, map[common.Address]common.Address{removed: nobody}},
+	} {
+		epoch := mainnet.MinerSignerEpochs[i]
+		if epoch.TD.Cmp(big.NewInt(want.td)) != 0 {
+			t.Fatalf("mainnet epoch %d at %v, want %d", i, epoch.TD, want.td)
+		}
+		if len(epoch.Signers) != len(producers) {
+			t.Fatalf("mainnet epoch %d lists %d signers, want %d", i, len(epoch.Signers), len(producers))
+		}
+		for _, producer := range producers {
+			signer, ok := want.signers[producer]
+			if !ok {
+				signer = producer
+			}
+			if epoch.Signers[producer] != signer {
+				t.Errorf("mainnet epoch %d lists %s for %s, want %s", i, epoch.Signers[producer], producer, signer)
+			}
+		}
+	}
+	// Block 7378705 is the last one under the first epoch, and anything heavier is under the second.
+	head := big.NewInt(2_465_711_310_111_225)
+	if epoch := mainnet.MinerSignerEpochAt(head); epoch == nil || epoch.Signers[removed] != removed {
+		t.Errorf("at the total difficulty of block 7378705 the epoch is %+v, want the first", epoch)
+	}
+	if epoch := mainnet.MinerSignerEpochAt(new(big.Int).Add(head, big.NewInt(1))); epoch == nil || epoch.Signers[removed] != nobody {
+		t.Errorf("one above the total difficulty of block 7378705 the epoch is %+v, want the second", epoch)
 	}
 	devnet := IncentivDevnetChainConfig
 	if err := devnet.CheckMinerSignerConfig(); err != nil {
