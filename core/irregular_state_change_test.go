@@ -408,3 +408,190 @@ func TestIrregularStateChange3LateUpgrade(t *testing.T) {
 		})
 	}
 }
+
+// irregularGenesis4 has the stake token with the storage layout of the deployed
+// contract: the affected address holds 300 of it and the beneficiary 40. The affected
+// address also holds 10 ether and has sent 13 transactions.
+func irregularGenesis4(height *big.Int) *Genesis {
+	config := *params.AllEthashProtocolChanges
+	config.IrregularStateChangeHeight4 = height
+
+	return &Genesis{
+		Config:   &config,
+		BaseFee:  big.NewInt(params.InitialBaseFee),
+		GasLimit: 8_000_000,
+		Alloc: GenesisAlloc{
+			irregularAffected3:   {Balance: irregularEther(10), Nonce: 13},
+			irregularBeneficiary: {Balance: new(big.Int), Nonce: 1},
+			irregularToken3: {Balance: irregularEther(340), Nonce: 1, Code: []byte{0xfe}, Storage: map[common.Hash]common.Hash{
+				irregularMappingSlot(irregularAffected3, 0):   common.BigToHash(big.NewInt(300)),
+				irregularMappingSlot(irregularBeneficiary, 0): common.BigToHash(big.NewInt(40)),
+				common.BigToHash(big.NewInt(2)):               common.BigToHash(big.NewInt(340)),
+			}},
+			crypto.PubkeyToAddress(irregularFunderKey.PublicKey): {Balance: irregularEther(1000)},
+		},
+	}
+}
+
+func checkIrregularState4(t *testing.T, bc *BlockChain, number uint64, affectedNative, beneficiaryNative *big.Int, applied bool) {
+	t.Helper()
+	statedb, err := bc.StateAt(bc.GetHeaderByNumber(number).Root)
+	if err != nil {
+		t.Fatalf("state at %d: %v", number, err)
+	}
+	affected, beneficiary := int64(300), int64(40)
+	if applied {
+		affected, beneficiary = 0, 340
+	}
+	if got := statedb.GetState(irregularToken3, irregularMappingSlot(irregularAffected3, 0)).Big(); got.Cmp(big.NewInt(affected)) != 0 {
+		t.Errorf("block %d: affected stake token balance %v, want %d", number, got, affected)
+	}
+	if got := statedb.GetState(irregularToken3, irregularMappingSlot(irregularBeneficiary, 0)).Big(); got.Cmp(big.NewInt(beneficiary)) != 0 {
+		t.Errorf("block %d: beneficiary stake token balance %v, want %d", number, got, beneficiary)
+	}
+	if got := statedb.GetState(irregularToken3, common.BigToHash(big.NewInt(2))).Big(); got.Cmp(big.NewInt(340)) != 0 {
+		t.Errorf("block %d: stake token total supply %v, want 340", number, got)
+	}
+	// The stake token keeps its native backing: the balance changes hands as the token.
+	if got := statedb.GetBalance(irregularToken3); got.Cmp(irregularEther(340)) != 0 {
+		t.Errorf("block %d: stake token native balance %v, want %v", number, got, irregularEther(340))
+	}
+	if got := statedb.GetBalance(irregularAffected3); got.Cmp(affectedNative) != 0 {
+		t.Errorf("block %d: affected native balance %v, want %v", number, got, affectedNative)
+	}
+	if got := statedb.GetNonce(irregularAffected3); got != 13 {
+		t.Errorf("block %d: affected nonce %d, want 13", number, got)
+	}
+	if got := statedb.GetBalance(irregularBeneficiary); got.Cmp(beneficiaryNative) != 0 {
+		t.Errorf("block %d: beneficiary native balance %v, want %v", number, got, beneficiaryNative)
+	}
+	if got := statedb.GetNonce(irregularBeneficiary); got != 1 {
+		t.Errorf("block %d: beneficiary nonce %d, want 1", number, got)
+	}
+}
+
+func TestIrregularStateChange4OnImport(t *testing.T) {
+	height := big.NewInt(irregularTestHeight)
+	bc, err := NewBlockChain(rawdb.NewMemoryDatabase(), irregularArchive, irregularGenesis4(height), nil, ethash.NewFaker(), vm.Config{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bc.Stop()
+	if n, err := bc.InsertChain(irregularChainTo(t, irregularGenesis4(height), irregularAffected3)); err != nil {
+		t.Fatalf("import failed at index %d: %v", n, err)
+	}
+	checkIrregularState4(t, bc, irregularTestHeight-1, irregularEther(10), new(big.Int), false)
+	checkIrregularState4(t, bc, irregularTestHeight, new(big.Int), irregularEther(11), true)
+	checkIrregularState4(t, bc, irregularTestHeight+1, new(big.Int), irregularEther(11), true)
+	checkIrregularState4(t, bc, irregularTestHeight+2, irregularEther(2), irregularEther(11), true)
+	checkIrregularState4(t, bc, irregularTestHeight+3, irregularEther(2), irregularEther(11), true)
+}
+
+func TestIrregularStateChange4SplitsMixedNodes(t *testing.T) {
+	height := big.NewInt(irregularTestHeight)
+	corrected := irregularChainTo(t, irregularGenesis4(height), irregularAffected3)
+	uncorrected := irregularChainTo(t, irregularGenesis4(nil), irregularAffected3)
+	if corrected[irregularTestHeight-2].Hash() != uncorrected[irregularTestHeight-2].Hash() {
+		t.Fatal("the chains differ before the height")
+	}
+	for _, tc := range []struct {
+		name   string
+		height *big.Int
+		blocks []*types.Block
+	}{
+		{"old node, corrected chain", nil, corrected},
+		{"new node, uncorrected chain", height, uncorrected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bc, err := NewBlockChain(rawdb.NewMemoryDatabase(), irregularArchive, irregularGenesis4(tc.height), nil, ethash.NewFaker(), vm.Config{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bc.Stop()
+			if _, err := bc.InsertChain(tc.blocks); err == nil || !strings.Contains(err.Error(), "invalid merkle root") {
+				t.Fatalf("import returned %v, want an invalid merkle root", err)
+			}
+			if got := bc.CurrentBlock().Number.Uint64(); got != irregularTestHeight-1 {
+				t.Errorf("head %d, want %d", got, irregularTestHeight-1)
+			}
+		})
+	}
+}
+
+// Each part alone separates the nodes: with only the native balance or only the stake
+// token balance left the corrected and uncorrected chains still disagree at the height.
+func TestIrregularStateChange4EachPartSplitsNodes(t *testing.T) {
+	height := big.NewInt(irregularTestHeight)
+	for _, tc := range []struct {
+		name string
+		keep func(g *Genesis)
+	}{
+		{"native balance", func(g *Genesis) {
+			delete(g.Alloc[irregularToken3].Storage, irregularMappingSlot(irregularAffected3, 0))
+		}},
+		{"stake token", func(g *Genesis) { delete(g.Alloc, irregularAffected3) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			only := func(height *big.Int) *Genesis {
+				g := irregularGenesis4(height)
+				tc.keep(g)
+				return g
+			}
+			_, uncorrected, _ := GenerateChainWithGenesis(only(nil), ethash.NewFaker(), 8, nil)
+			bc, err := NewBlockChain(rawdb.NewMemoryDatabase(), irregularArchive, only(height), nil, ethash.NewFaker(), vm.Config{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bc.Stop()
+			if _, err := bc.InsertChain(uncorrected); err == nil || !strings.Contains(err.Error(), "invalid merkle root") {
+				t.Fatalf("import returned %v, want an invalid merkle root", err)
+			}
+			if got := bc.CurrentBlock().Number.Uint64(); got != irregularTestHeight-1 {
+				t.Errorf("head %d, want %d", got, irregularTestHeight-1)
+			}
+		})
+	}
+}
+
+func TestIrregularStateChange4LateUpgrade(t *testing.T) {
+	height := big.NewInt(irregularTestHeight)
+	for _, tc := range []struct {
+		name  string
+		cache *CacheConfig
+	}{
+		{"archive", irregularArchive},
+		{"pruning", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := rawdb.NewMemoryDatabase()
+			old, err := NewBlockChain(db, tc.cache, irregularGenesis4(nil), nil, ethash.NewFaker(), vm.Config{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := old.InsertChain(irregularChainTo(t, irregularGenesis4(nil), irregularAffected3)); err != nil {
+				t.Fatalf("uncorrected import failed at index %d: %v", n, err)
+			}
+			old.Stop()
+
+			bc, err := NewBlockChain(db, tc.cache, irregularGenesis4(height), nil, ethash.NewFaker(), vm.Config{}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer bc.Stop()
+			if got := bc.CurrentBlock().Number.Uint64(); got >= irregularTestHeight {
+				t.Fatalf("head %d after the restart, want a rewind below %d", got, irregularTestHeight)
+			}
+			if got := rawdb.ReadChainConfig(db, bc.Genesis().Hash()).IrregularStateChangeHeight4; got == nil || got.Cmp(height) != 0 {
+				t.Errorf("stored height %v after the rewind, want %v", got, height)
+			}
+			corrected := irregularChainTo(t, irregularGenesis4(height), irregularAffected3)
+			if n, err := bc.InsertChain(corrected); err != nil {
+				t.Fatalf("corrected import failed at index %d: %v", n, err)
+			}
+			if got, want := bc.CurrentBlock().Hash(), corrected[len(corrected)-1].Hash(); got != want {
+				t.Fatalf("head %x, want the corrected tip %x", got, want)
+			}
+			checkIrregularState4(t, bc, bc.CurrentBlock().Number.Uint64(), irregularEther(2), irregularEther(11), true)
+		})
+	}
+}

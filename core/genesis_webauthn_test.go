@@ -569,6 +569,7 @@ func TestBundledConfigNotAdoptedAcrossHistoricalForks(t *testing.T) {
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
 		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
+		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = big.NewInt(8_000_000) }},
 		// Not only a missing setting: one that is set to a different block has to
 		// stop the adoption too, which nil-only cases would never exercise.
 		{"fastBlock moved", func(c *params.ChainConfig) { c.FastBlock = big.NewInt(999_999) }},
@@ -726,6 +727,7 @@ func TestConfigOrStoredAnswersForTheOverrides(t *testing.T) {
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
 		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
+		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = big.NewInt(8_000_000) }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			disagreeing := stored

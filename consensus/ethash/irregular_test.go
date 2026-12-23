@@ -655,3 +655,317 @@ func TestIrregularStateChange3MainnetState(t *testing.T) {
 		t.Errorf("beneficiary nonce %d, want 1", got)
 	}
 }
+
+// The fourth correction moves a native balance and writes to the balances of the stake
+// token, so its tests lay the storage out like the deployed contract.
+var otherHolder4 = common.HexToAddress("0x00000000000000000000000000000000000a11c4")
+
+// untouchedStorage4 is storage of the stake token next to the slots the correction
+// writes: the slots around the balances mapping, another holder's balance and a slot with
+// the holder's key under another mapping.
+func untouchedStorage4() map[common.Hash]common.Hash {
+	return map[common.Hash]common.Hash{
+		uintSlot(1): uintSlot(11),
+		uintSlot(2): uintSlot(1_000_000),
+		uintSlot(5): uintSlot(1),
+		calculateMappingSlot(otherHolder4, stakeTokenBalancesSlot): uintSlot(77),
+		calculateMappingSlot(affectedAddress4, 1):                  uintSlot(78),
+	}
+}
+
+// newTokenState4 returns a state in which the affected address holds 300 of the stake
+// token and the beneficiary 40, with native balances of 46 and 5.
+func newTokenState4(t *testing.T) *state.StateDB {
+	t.Helper()
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statedb.SetState(stakeTokenAddress, calculateMappingSlot(affectedAddress4, stakeTokenBalancesSlot), uintSlot(300))
+	statedb.SetState(stakeTokenAddress, calculateMappingSlot(beneficiaryAddress, stakeTokenBalancesSlot), uintSlot(40))
+	for slot, value := range untouchedStorage4() {
+		statedb.SetState(stakeTokenAddress, slot, value)
+	}
+	statedb.SetBalance(stakeTokenAddress, big.NewInt(1_000_000))
+	statedb.SetBalance(affectedAddress4, big.NewInt(46))
+	statedb.SetNonce(affectedAddress4, 13)
+	statedb.SetBalance(beneficiaryAddress, big.NewInt(5))
+	statedb.SetNonce(beneficiaryAddress, 3)
+	return statedb
+}
+
+// checkTokenState4 compares the token balances with the state newTokenState4 builds,
+// before or after the correction, and checks that nothing else moved.
+func checkTokenState4(t *testing.T, statedb *state.StateDB, applied bool) {
+	t.Helper()
+	affected, beneficiary := int64(300), int64(40)
+	if applied {
+		affected, beneficiary = 0, 340
+	}
+	if got := tokenBalance(statedb, affectedAddress4); got.Cmp(big.NewInt(affected)) != 0 {
+		t.Errorf("affected stake token balance %v, want %d", got, affected)
+	}
+	if got := tokenBalance(statedb, beneficiaryAddress); got.Cmp(big.NewInt(beneficiary)) != 0 {
+		t.Errorf("beneficiary stake token balance %v, want %d", got, beneficiary)
+	}
+	for slot, want := range untouchedStorage4() {
+		if got := statedb.GetState(stakeTokenAddress, slot); got != want {
+			t.Errorf("storage %s of the stake token is %s, want %s", slot.Hex(), got.Hex(), want.Hex())
+		}
+	}
+	affectedNative, beneficiaryNative := int64(46), int64(5)
+	if applied {
+		affectedNative, beneficiaryNative = 0, 51
+	}
+	if got := statedb.GetBalance(affectedAddress4); got.Cmp(big.NewInt(affectedNative)) != 0 {
+		t.Errorf("affected native balance %v, want %d", got, affectedNative)
+	}
+	if got := statedb.GetBalance(beneficiaryAddress); got.Cmp(big.NewInt(beneficiaryNative)) != 0 {
+		t.Errorf("beneficiary native balance %v, want %d", got, beneficiaryNative)
+	}
+	// Both nonces stay, and the stake token keeps its native backing.
+	if got := statedb.GetNonce(affectedAddress4); got != 13 {
+		t.Errorf("affected nonce %d, want 13", got)
+	}
+	if got := statedb.GetNonce(beneficiaryAddress); got != 3 {
+		t.Errorf("beneficiary nonce %d, want 3", got)
+	}
+	if got := statedb.GetBalance(stakeTokenAddress); got.Cmp(big.NewInt(1_000_000)) != 0 {
+		t.Errorf("stake token native balance %v, want 1000000", got)
+	}
+}
+
+func TestApplyIrregularStateChange4(t *testing.T) {
+	config := &params.ChainConfig{IrregularStateChangeHeight4: big.NewInt(400)}
+	statedb := newTokenState4(t)
+
+	// The correction is one-shot: nothing moves below or above the height.
+	for _, number := range []int64{399, 401} {
+		applyIrregularStateChange(config, big.NewInt(number), statedb)
+		checkTokenState4(t, statedb, false)
+	}
+	// Without a height it never runs.
+	applyIrregularStateChange(&params.ChainConfig{}, big.NewInt(400), statedb)
+	checkTokenState4(t, statedb, false)
+
+	applyIrregularStateChange(config, big.NewInt(400), statedb)
+	checkTokenState4(t, statedb, true)
+}
+
+func TestApplyIrregularStateChange4HeightsIndependent(t *testing.T) {
+	config := &params.ChainConfig{
+		IrregularStateChangeHeight:  big.NewInt(100),
+		IrregularStateChangeHeight2: big.NewInt(200),
+		IrregularStateChangeHeight3: big.NewInt(300),
+		IrregularStateChangeHeight4: big.NewInt(400),
+	}
+	statedb := newTokenState4(t)
+
+	// The earlier heights must not touch the token. The third one sweeps the native
+	// balance of the same address, which is put back for the comparison.
+	for _, number := range []int64{100, 200, 300} {
+		applyIrregularStateChange(config, big.NewInt(number), statedb)
+		statedb.SetBalance(affectedAddress4, big.NewInt(46))
+		statedb.SetBalance(beneficiaryAddress, big.NewInt(5))
+		checkTokenState4(t, statedb, false)
+	}
+
+	// The fourth height must not move the balance of an earlier correction's address.
+	balance := big.NewInt(1000000000000000000)
+	statedb.SetBalance(affectedAddresses2[0], balance)
+	applyIrregularStateChange(config, big.NewInt(400), statedb)
+	if b := statedb.GetBalance(affectedAddresses2[0]); b.Cmp(balance) != 0 {
+		t.Errorf("second-correction address balance %v at the fourth height, want %v", b, balance)
+	}
+	checkTokenState4(t, statedb, true)
+}
+
+func TestMoveTokenBalance(t *testing.T) {
+	token, holder, recipient := stakeTokenAddress, affectedAddress4, beneficiaryAddress
+	max := new(big.Int).Sub(new(big.Int).Lsh(common.Big1, 256), common.Big1)
+
+	for _, tc := range []struct {
+		name                       string
+		recipient                  common.Address
+		balance, held              *big.Int
+		wantBalance, wantRecipient *big.Int
+	}{
+		{"recipient with a balance", recipient, big.NewInt(300), big.NewInt(40), new(big.Int), big.NewInt(340)},
+		{"recipient without a balance", recipient, big.NewInt(300), new(big.Int), new(big.Int), big.NewInt(300)},
+		{"sum that just fits", recipient, big.NewInt(1), new(big.Int).Sub(max, common.Big1), new(big.Int), max},
+		{"no balance", recipient, new(big.Int), big.NewInt(40), new(big.Int), big.NewInt(40)},
+		{"sum that does not fit", recipient, big.NewInt(1), max, big.NewInt(1), max},
+		{"recipient is the holder", holder, big.NewInt(300), big.NewInt(300), big.NewInt(300), big.NewInt(300)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			statedb.SetState(token, calculateMappingSlot(tc.recipient, stakeTokenBalancesSlot), common.BigToHash(tc.held))
+			statedb.SetState(token, calculateMappingSlot(holder, stakeTokenBalancesSlot), common.BigToHash(tc.balance))
+			statedb.SetState(token, uintSlot(2), uintSlot(1_000_000))
+			statedb.SetState(token, calculateMappingSlot(otherHolder4, stakeTokenBalancesSlot), uintSlot(77))
+
+			moveTokenBalance(big.NewInt(1), statedb, token, stakeTokenBalancesSlot, holder, tc.recipient)
+
+			if got := tokenBalance(statedb, holder); got.Cmp(tc.wantBalance) != 0 {
+				t.Errorf("holder balance %v, want %v", got, tc.wantBalance)
+			}
+			if got := tokenBalance(statedb, tc.recipient); got.Cmp(tc.wantRecipient) != 0 {
+				t.Errorf("recipient balance %v, want %v", got, tc.wantRecipient)
+			}
+			if got := statedb.GetState(token, uintSlot(2)); got != uintSlot(1_000_000) {
+				t.Errorf("total supply %v, want 1000000", got.Big())
+			}
+			if got := tokenBalance(statedb, otherHolder4); got.Cmp(big.NewInt(77)) != 0 {
+				t.Errorf("another holder's balance %v, want 77", got)
+			}
+		})
+	}
+}
+
+// TestIrregularStateChange4MainnetState runs the correction on the values IncentivMainnet
+// held at block 7389908. With the same slots written at that block, the token's own
+// balanceOf and totalSupply answered the values expected here.
+func TestIrregularStateChange4MainnetState(t *testing.T) {
+	hash := common.HexToHash
+	type slots map[common.Hash]common.Hash
+
+	stakeHolderSlot := hash("0x998f6ffc0a6354aff32796112a974fde8d9946619cb4d8650de8a13a9a46508b")
+	stakeBeneficiarySlot := hash("0x1deaccdf82ece1ab1135d4d8035d2fa87acf08c66c34db45f14ab34496cff045")
+	if got := calculateMappingSlot(affectedAddress4, stakeTokenBalancesSlot); got != stakeHolderSlot {
+		t.Fatalf("stake token slot of the affected address = %s, want %s", got.Hex(), stakeHolderSlot.Hex())
+	}
+	if got := calculateMappingSlot(beneficiaryAddress, stakeTokenBalancesSlot); got != stakeBeneficiarySlot {
+		t.Fatalf("stake token slot of the beneficiary = %s, want %s", got.Hex(), stakeBeneficiarySlot.Hex())
+	}
+
+	// Read at the same block: next to the two balances, the token's total supply and
+	// reentrancy status.
+	before := slots{
+		stakeHolderSlot:      hash("0x1ccfde77f95ca1563d92"),
+		stakeBeneficiarySlot: hash("0x1597c887e5e047c69bb50e"),
+		uintSlot(2):          hash("0x9f13f4f5abafea4069443f"),
+		uintSlot(5):          uintSlot(1),
+	}
+	after := slots{stakeHolderSlot: {}, stakeBeneficiarySlot: hash("0x15b498665dd9a467f1f2a0")}
+	tokenBacking, _ := new(big.Int).SetString("192313448989890728115651647", 10)
+	affectedNative, _ := new(big.Int).SetString("46565077022000000000", 10)
+
+	statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for slot, value := range before {
+		statedb.SetState(stakeTokenAddress, slot, value)
+	}
+	statedb.SetBalance(stakeTokenAddress, tokenBacking)
+	statedb.SetBalance(affectedAddress4, affectedNative)
+	statedb.SetNonce(affectedAddress4, 13)
+	statedb.SetNonce(beneficiaryAddress, 3)
+
+	applyIrregularStateChange(&params.ChainConfig{IrregularStateChangeHeight4: big.NewInt(400)}, big.NewInt(400), statedb)
+
+	for slot, want := range before {
+		if changed, ok := after[slot]; ok {
+			want = changed
+		}
+		if got := statedb.GetState(stakeTokenAddress, slot); got != want {
+			t.Errorf("storage %s of the stake token is %s, want %s", slot.Hex(), got.Hex(), want.Hex())
+		}
+	}
+	if got := statedb.GetBalance(stakeTokenAddress); got.Cmp(tokenBacking) != 0 {
+		t.Errorf("stake token native balance %v, want %v", got, tokenBacking)
+	}
+	if got := statedb.GetBalance(affectedAddress4); got.Sign() != 0 {
+		t.Errorf("affected native balance %v, want 0", got)
+	}
+	if got := statedb.GetNonce(affectedAddress4); got != 13 {
+		t.Errorf("affected nonce %d, want 13", got)
+	}
+	if got := statedb.GetBalance(beneficiaryAddress); got.Cmp(affectedNative) != 0 {
+		t.Errorf("beneficiary native balance %v, want %v", got, affectedNative)
+	}
+	if got := statedb.GetNonce(beneficiaryAddress); got != 3 {
+		t.Errorf("beneficiary nonce %d, want 3", got)
+	}
+}
+
+func TestIrregularStateChange4Addresses(t *testing.T) {
+	if affectedAddress4 != common.HexToAddress("0x5A34350abFF322419E68DE7922E93899e533D7bE") {
+		t.Errorf("affectedAddress4 = %s", affectedAddress4.Hex())
+	}
+	if stakeTokenAddress != common.HexToAddress("0xB0f0A14A50F14dc9e6476d61C00cF0375Dd4EB04") {
+		t.Errorf("stakeTokenAddress = %s", stakeTokenAddress.Hex())
+	}
+	if stakeTokenBalancesSlot != 0 {
+		t.Errorf("stakeTokenBalancesSlot = %d, want 0", stakeTokenBalancesSlot)
+	}
+}
+
+// Each part works without the other: the native balance moves when the address holds
+// none of the stake token, and the other way round.
+func TestApplyIrregularStateChange4Parts(t *testing.T) {
+	config := &params.ChainConfig{IrregularStateChangeHeight4: big.NewInt(400)}
+	for _, tc := range []struct {
+		name          string
+		native, token int64
+	}{
+		{"native balance only", 46, 0},
+		{"stake token only", 0, 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.native != 0 {
+				statedb.SetBalance(affectedAddress4, big.NewInt(tc.native))
+			}
+			if tc.token != 0 {
+				statedb.SetState(stakeTokenAddress, calculateMappingSlot(affectedAddress4, stakeTokenBalancesSlot), common.BigToHash(big.NewInt(tc.token)))
+			}
+
+			applyIrregularStateChange(config, big.NewInt(400), statedb)
+
+			if got := statedb.GetBalance(affectedAddress4); got.Sign() != 0 {
+				t.Errorf("affected native balance %v, want 0", got)
+			}
+			if got := statedb.GetBalance(beneficiaryAddress); got.Cmp(big.NewInt(tc.native)) != 0 {
+				t.Errorf("beneficiary native balance %v, want %d", got, tc.native)
+			}
+			if got := tokenBalance(statedb, affectedAddress4); got.Sign() != 0 {
+				t.Errorf("affected stake token balance %v, want 0", got)
+			}
+			if got := tokenBalance(statedb, beneficiaryAddress); got.Cmp(big.NewInt(tc.token)) != 0 {
+				t.Errorf("beneficiary stake token balance %v, want %d", got, tc.token)
+			}
+		})
+	}
+}
+
+// On a state without the balances the correction writes nothing: no account appears and
+// the state root stays, with empty accounts kept or deleted.
+func TestApplyIrregularStateChange4WithoutBalances(t *testing.T) {
+	config := &params.ChainConfig{IrregularStateChangeHeight4: big.NewInt(400)}
+	for _, deleteEmpty := range []bool{false, true} {
+		statedb, err := state.New(common.Hash{}, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statedb.SetBalance(otherHolder4, big.NewInt(1))
+		before := statedb.IntermediateRoot(deleteEmpty)
+
+		applyIrregularStateChange(config, big.NewInt(400), statedb)
+
+		for _, account := range []common.Address{stakeTokenAddress, affectedAddress4, beneficiaryAddress} {
+			if statedb.Exist(account) {
+				t.Errorf("deleteEmpty %v: account %s was created", deleteEmpty, account.Hex())
+			}
+		}
+		if after := statedb.IntermediateRoot(deleteEmpty); after != before {
+			t.Errorf("deleteEmpty %v: state root %s, want %s", deleteEmpty, after.Hex(), before.Hex())
+		}
+	}
+}
