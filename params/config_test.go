@@ -172,6 +172,82 @@ func TestIsIrregularStateChange3(t *testing.T) {
 	}
 }
 
+func TestCheckCompatibleIrregularStateChange4(t *testing.T) {
+	stored := &ChainConfig{IrregularStateChangeHeight3: big.NewInt(100)}
+	newcfg := &ChainConfig{IrregularStateChangeHeight3: big.NewInt(100), IrregularStateChangeHeight4: big.NewInt(200)}
+
+	// Before the correction height, adopting the value is safe: nothing has run yet.
+	if err := stored.CheckCompatible(newcfg, 199, 0); err != nil {
+		t.Errorf("unexpected incompatibility before the height: %v", err)
+	}
+	// Once the height is reached, a config that lacks it must rewind to just before it,
+	// and so must one that carries it when the new config does not.
+	for _, head := range []uint64{200, 250} {
+		for _, pair := range [][2]*ChainConfig{{stored, newcfg}, {newcfg, stored}} {
+			err := pair[0].CheckCompatible(pair[1], head, 0)
+			if err == nil {
+				t.Fatalf("head %d: expected an incompatibility once the correction height is reached, got nil", head)
+			}
+			if err.RewindToBlock != 199 {
+				t.Errorf("head %d: expected rewind to 199 (just before the height), got %d", head, err.RewindToBlock)
+			}
+		}
+	}
+}
+
+func TestIsIrregularStateChange4(t *testing.T) {
+	c := &ChainConfig{IrregularStateChangeHeight: big.NewInt(100), IrregularStateChangeHeight2: big.NewInt(200), IrregularStateChangeHeight3: big.NewInt(300), IrregularStateChangeHeight4: big.NewInt(400)}
+	for num, want := range map[int64]bool{100: false, 200: false, 300: false, 399: false, 400: true, 401: false} {
+		if got := c.IsIrregularStateChange4(big.NewInt(num)); got != want {
+			t.Errorf("IsIrregularStateChange4(%d) = %v, want %v", num, got, want)
+		}
+	}
+	if c.IsIrregularStateChange4(nil) || new(ChainConfig).IsIrregularStateChange4(big.NewInt(400)) {
+		t.Error("IsIrregularStateChange4 is true without a block number or a height")
+	}
+	if c.IsIrregularStateChange3(big.NewInt(400)) {
+		t.Error("IsIrregularStateChange3 is true at the fourth height")
+	}
+}
+
+func TestHistoricalForksCompatibleIrregularStateChange4(t *testing.T) {
+	a := &ChainConfig{}
+	b := &ChainConfig{IrregularStateChangeHeight4: big.NewInt(200)}
+	for _, pair := range [][2]*ChainConfig{{a, b}, {b, a}} {
+		if !HistoricalForksCompatible(pair[0], pair[1], 199) {
+			t.Error("configs disagree below the height")
+		}
+		if HistoricalForksCompatible(pair[0], pair[1], 200) {
+			t.Error("configs agree at the height although only one carries it")
+		}
+	}
+	same := &ChainConfig{IrregularStateChangeHeight4: big.NewInt(200)}
+	if !HistoricalForksCompatible(b, same, 300) {
+		t.Error("configs with the same height disagree past it")
+	}
+}
+
+// A block gets one correction at most, so of two corrections at the same height the later
+// one would be left out. Bundled heights have to grow.
+func TestBundledIrregularStateChangeHeightsGrow(t *testing.T) {
+	for name, c := range map[string]*ChainConfig{
+		"mainnet": IncentivMainnetChainConfig,
+		"testnet": IncentivTestnetChainConfig,
+		"devnet":  IncentivDevnetChainConfig,
+	} {
+		var last *big.Int
+		for i, height := range []*big.Int{c.IrregularStateChangeHeight, c.IrregularStateChangeHeight2, c.IrregularStateChangeHeight3, c.IrregularStateChangeHeight4} {
+			if height == nil {
+				continue
+			}
+			if last != nil && height.Cmp(last) <= 0 {
+				t.Errorf("%s: irregular state change height %d is %v, not above the previous %v", name, i+1, height, last)
+			}
+			last = height
+		}
+	}
+}
+
 func TestConfigRules(t *testing.T) {
 	c := &ChainConfig{
 		ShanghaiTime: newUint64(500),
