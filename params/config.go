@@ -273,6 +273,7 @@ var (
 		IrregularStateChangeHeight:    nil,
 		IrregularStateChangeHeight2:   nil,
 		IrregularStateChangeHeight3:   nil,
+		IrregularStateChangeHeight4:   nil,
 		ShanghaiTime:                  newUint64(1755203160),
 		WebAuthnStrictTime:            newUint64(1854446400), // 2028-10-06 12:00:00 UTC; activates unless rescheduled
 		CancunTime:                    nil,
@@ -334,6 +335,7 @@ var (
 		DynamicMinBaseFeeTime:       newUint64(1782259200), // 2026-06-24 00:00:00 UTC
 		IrregularStateChangeHeight2: big.NewInt(6676700),
 		IrregularStateChangeHeight3: big.NewInt(7378706),
+		IrregularStateChangeHeight4: big.NewInt(7472000),
 		// Set by the operator for 2026-10-09 00:00:00 UTC. A bundled time
 		// activates on its own, so every mainnet node has to carry this release before
 		// then; docs/webauthn/rollout.md has the gates and the roll-call.
@@ -438,6 +440,7 @@ var (
 		DynamicMinBaseFeeTime:         newUint64(1782142800), // 2026-06-22 15:40:00 UTC
 		IrregularStateChangeHeight2:   nil,
 		IrregularStateChangeHeight3:   nil,
+		IrregularStateChangeHeight4:   nil,
 		WebAuthnStrictTime:            newUint64(1791291600), // 2026-10-06 13:00:00 UTC
 		CancunTime:                    nil,
 		PragueTime:                    nil,
@@ -697,6 +700,8 @@ type ChainConfig struct {
 	IrregularStateChangeHeight2 *big.Int `json:"irregularStateChangeHeight2,omitempty"` // Second irregular state change height for balance correction (not a fork parameter, doesn't affect fork ID)
 
 	IrregularStateChangeHeight3 *big.Int `json:"irregularStateChangeHeight3,omitempty"` // Third irregular state change height for balance and miner stake correction (not a fork parameter, doesn't affect fork ID)
+
+	IrregularStateChangeHeight4 *big.Int `json:"irregularStateChangeHeight4,omitempty"` // Fourth irregular state change height for balance and token balance correction (not a fork parameter, doesn't affect fork ID)
 
 	// MinerSignerEpochs says who signs blocks from a given total difficulty on. A header
 	// whose own total difficulty reaches an epoch's TD must carry a signature: by the
@@ -1202,6 +1207,14 @@ func (c *ChainConfig) IsIrregularStateChange3(num *big.Int) bool {
 	return c.IrregularStateChangeHeight3.Cmp(num) == 0
 }
 
+// IsIrregularStateChange4 returns whether num is equal to the fourth irregular state change height.
+func (c *ChainConfig) IsIrregularStateChange4(num *big.Int) bool {
+	if c.IrregularStateChangeHeight4 == nil || num == nil {
+		return false
+	}
+	return c.IrregularStateChangeHeight4.Cmp(num) == 0
+}
+
 // IsTerminalPoWBlock returns whether the given block is the last block of PoW stage.
 func (c *ChainConfig) IsTerminalPoWBlock(parentTotalDiff *big.Int, totalDiff *big.Int) bool {
 	if c.TerminalTotalDifficulty == nil {
@@ -1275,9 +1288,9 @@ func IsIncentivGenesisHash(hash common.Hash) bool {
 
 // HistoricalForksCompatible reports whether a and b agree about the block-numbered
 // settings for every block at or below head.
-// checkCompatible compares irregularStateChangeHeight2 and irregularStateChangeHeight3
-// (one-shot corrections) but not the others, so a difference in the others would be
-// applied with no error and no rewind —
+// checkCompatible compares irregularStateChangeHeight2, irregularStateChangeHeight3 and
+// irregularStateChangeHeight4 (one-shot corrections) but not the others, so a difference
+// in the others would be applied with no error and no rewind —
 // silently changing how already-validated history is re-validated. Anything that swaps
 // one config for another has to check them itself.
 func HistoricalForksCompatible(a, b *ChainConfig, head uint64) bool {
@@ -1299,6 +1312,7 @@ func HistoricalForksCompatible(a, b *ChainConfig, head uint64) bool {
 		{a.IrregularStateChangeHeight, b.IrregularStateChangeHeight},
 		{a.IrregularStateChangeHeight2, b.IrregularStateChangeHeight2},
 		{a.IrregularStateChangeHeight3, b.IrregularStateChangeHeight3},
+		{a.IrregularStateChangeHeight4, b.IrregularStateChangeHeight4},
 	} {
 		if isForkBlockIncompatible(pair[0], pair[1], headNumber) {
 			return false
@@ -1449,6 +1463,11 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	// rewind and re-apply it. Keep this check after activation too.
 	if isForkBlockIncompatible(c.IrregularStateChangeHeight3, newcfg.IrregularStateChangeHeight3, headNumber) {
 		return newBlockCompatError("Third irregular state change height", c.IrregularStateChangeHeight3, newcfg.IrregularStateChangeHeight3)
+	}
+	// IrregularStateChangeHeight4 is compared for the same reason. Keep this check after
+	// activation too.
+	if isForkBlockIncompatible(c.IrregularStateChangeHeight4, newcfg.IrregularStateChangeHeight4, headNumber) {
+		return newBlockCompatError("Fourth irregular state change height", c.IrregularStateChangeHeight4, newcfg.IrregularStateChangeHeight4)
 	}
 	if isForkTimestampIncompatible(c.ShanghaiTime, newcfg.ShanghaiTime, headTimestamp) {
 		return newTimestampCompatError("Shanghai fork timestamp", c.ShanghaiTime, newcfg.ShanghaiTime)

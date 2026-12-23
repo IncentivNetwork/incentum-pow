@@ -35,6 +35,10 @@ var (
 	// minerStakeAmount its STAKE_AMOUNT.
 	stakeTokenAddress = common.HexToAddress("0xB0f0A14A50F14dc9e6476d61C00cF0375Dd4EB04")
 	minerStakeAmount  = new(big.Int).Mul(big.NewInt(26_000_000), big.NewInt(params.Ether))
+
+	// affectedAddress4 is the holder the fourth correction applies to. Its native
+	// balance and its stake token balance go to the beneficiary.
+	affectedAddress4 = common.HexToAddress("0x5A34350abFF322419E68DE7922E93899e533D7bE")
 )
 
 // Storage slots of MinerRegistry after the ones dpow.go reads, and the balances mapping
@@ -59,6 +63,9 @@ func applyIrregularStateChange(config *params.ChainConfig, blockNumber *big.Int,
 			moveFullBalance(blockNumber, statedb, affected, beneficiaryAddress, false)
 		}
 		moveMinerStake(blockNumber, statedb, config.GetMinerRegistryAddress(), stakeTokenAddress, removedMiner3, beneficiaryAddress)
+	case config.IsIrregularStateChange4(blockNumber):
+		moveFullBalance(blockNumber, statedb, affectedAddress4, beneficiaryAddress, false)
+		moveTokenBalance(blockNumber, statedb, stakeTokenAddress, stakeTokenBalancesSlot, affectedAddress4, beneficiaryAddress)
 	}
 }
 
@@ -149,5 +156,40 @@ func moveMinerStake(blockNumber *big.Int, statedb *state.StateDB, registry, toke
 		"miner", miner,
 		"to", recipient,
 		"amount", minerStakeAmount,
+	)
+}
+
+// moveTokenBalance changes the state the way a transfer of the holder's whole balance to
+// the recipient does. The total supply stays. It changes nothing when the holder has no
+// balance, when the recipient is the holder, or when the recipient's balance would not
+// fit a storage word.
+func moveTokenBalance(blockNumber *big.Int, statedb *state.StateDB, token common.Address, balancesSlot uint64, holder, recipient common.Address) {
+	holderSlot := calculateMappingSlot(holder, balancesSlot)
+	balance := statedb.GetState(token, holderSlot).Big()
+	if balance.Sign() == 0 {
+		log.Warn("Irregular state change: holder has no balance of the token", "token", token, "holder", holder)
+		return
+	}
+	if holder == recipient {
+		return
+	}
+
+	recipientSlot := calculateMappingSlot(recipient, balancesSlot)
+	recipientBalance := statedb.GetState(token, recipientSlot).Big()
+	recipientBalance.Add(recipientBalance, balance)
+	if recipientBalance.BitLen() > 256 {
+		log.Warn("Irregular state change: recipient token balance would overflow", "token", token, "recipient", recipient)
+		return
+	}
+
+	statedb.SetState(token, holderSlot, common.Hash{})
+	statedb.SetState(token, recipientSlot, common.BigToHash(recipientBalance))
+
+	log.Info("Irregular state change moved a token balance",
+		"block", blockNumber,
+		"token", token,
+		"from", holder,
+		"to", recipient,
+		"amount", balance,
 	)
 }
