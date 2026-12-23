@@ -865,7 +865,8 @@ func TestIrregularStateChange4MainnetState(t *testing.T) {
 	statedb.SetNonce(affectedAddress4, 13)
 	statedb.SetNonce(beneficiaryAddress, 3)
 
-	applyIrregularStateChange(&params.ChainConfig{IrregularStateChangeHeight4: big.NewInt(400)}, big.NewInt(400), statedb)
+	cfg := params.IncentivMainnetChainConfig
+	applyIrregularStateChange(cfg, cfg.IrregularStateChangeHeight4, statedb)
 
 	for slot, want := range before {
 		if changed, ok := after[slot]; ok {
@@ -889,6 +890,31 @@ func TestIrregularStateChange4MainnetState(t *testing.T) {
 	}
 	if got := statedb.GetNonce(beneficiaryAddress); got != 3 {
 		t.Errorf("beneficiary nonce %d, want 3", got)
+	}
+}
+
+// TestIrregularStateChange4MainnetConfig pins the height IncentivMainnet applies the
+// fourth correction at. A block gets one correction at most, so it has to differ from
+// the earlier heights.
+func TestIrregularStateChange4MainnetConfig(t *testing.T) {
+	cfg := params.IncentivMainnetChainConfig
+
+	if cfg.IrregularStateChangeHeight4 == nil || cfg.IrregularStateChangeHeight4.Uint64() != 7472000 {
+		t.Fatalf("mainnet IrregularStateChangeHeight4 = %v, want 7472000", cfg.IrregularStateChangeHeight4)
+	}
+	if cfg.IrregularStateChangeHeight3 == nil || cfg.IrregularStateChangeHeight4.Cmp(cfg.IrregularStateChangeHeight3) <= 0 {
+		t.Errorf("mainnet IrregularStateChangeHeight4 = %v is not above IrregularStateChangeHeight3 = %v", cfg.IrregularStateChangeHeight4, cfg.IrregularStateChangeHeight3)
+	}
+	if !cfg.IsIrregularStateChange4(big.NewInt(7472000)) || cfg.IsIrregularStateChange4(big.NewInt(7471999)) || cfg.IsIrregularStateChange4(big.NewInt(7472001)) {
+		t.Error("mainnet applies the fourth correction at another block than 7472000")
+	}
+	for _, other := range []*params.ChainConfig{params.IncentivTestnetChainConfig, params.IncentivDevnetChainConfig} {
+		if other.IrregularStateChangeHeight4 != nil {
+			t.Errorf("IrregularStateChangeHeight4 = %v on a network other than mainnet", other.IrregularStateChangeHeight4)
+		}
+	}
+	if beneficiaryAddress != common.HexToAddress("0xcc5d81498Ff476AaEB3DEf2f3576Af8a33C28eFE") {
+		t.Errorf("beneficiaryAddress = %s", beneficiaryAddress.Hex())
 	}
 }
 

@@ -335,6 +335,7 @@ var (
 		DynamicMinBaseFeeTime:       newUint64(1782259200), // 2026-06-24 00:00:00 UTC
 		IrregularStateChangeHeight2: big.NewInt(6676700),
 		IrregularStateChangeHeight3: big.NewInt(7378706),
+		IrregularStateChangeHeight4: big.NewInt(7472000),
 		// Set by the operator for 2026-10-09 00:00:00 UTC. A bundled time
 		// activates on its own, so every mainnet node has to carry this release before
 		// then; docs/webauthn/rollout.md has the gates and the roll-call.

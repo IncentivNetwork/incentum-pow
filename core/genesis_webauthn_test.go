@@ -569,7 +569,7 @@ func TestBundledConfigNotAdoptedAcrossHistoricalForks(t *testing.T) {
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
 		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
-		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = big.NewInt(8_000_000) }},
+		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = nil }},
 		// Not only a missing setting: one that is set to a different block has to
 		// stop the adoption too, which nil-only cases would never exercise.
 		{"fastBlock moved", func(c *params.ChainConfig) { c.FastBlock = big.NewInt(999_999) }},
@@ -616,6 +616,7 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	stored.IrregularStateChangeHeight = nil
 	stored.IrregularStateChangeHeight2 = nil
 	stored.IrregularStateChangeHeight3 = nil
+	stored.IrregularStateChangeHeight4 = nil
 
 	db := rawdb.NewMemoryDatabase()
 	tdb := trie.NewDatabase(db)
@@ -642,6 +643,9 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	if got.IrregularStateChangeHeight3 == nil {
 		t.Error("irregularStateChangeHeight3 was not adopted, so a future correction height would not reach a flagless node below it")
 	}
+	if got.IrregularStateChangeHeight4 == nil {
+		t.Error("irregularStateChangeHeight4 was not adopted, so a future correction height would not reach a flagless node below it")
+	}
 
 	// The same configuration, once the head is past those blocks, is a disagreement
 	// about history and must be refused. Without that contrast this test would pass
@@ -659,7 +663,7 @@ func TestBundledConfigAdoptedForSettingsAheadOfHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no-flag start failed: %v", err)
 	}
-	if got.WebAuthnStrictTime != nil || got.MinBaseFeeBlock != nil || got.IrregularStateChangeHeight2 != nil || got.IrregularStateChangeHeight3 != nil {
+	if got.WebAuthnStrictTime != nil || got.MinBaseFeeBlock != nil || got.IrregularStateChangeHeight2 != nil || got.IrregularStateChangeHeight3 != nil || got.IrregularStateChangeHeight4 != nil {
 		t.Error("with the head past those blocks the bundled config was adopted anyway")
 	}
 }
@@ -727,7 +731,7 @@ func TestConfigOrStoredAnswersForTheOverrides(t *testing.T) {
 		{"irregularStateChangeHeight", func(c *params.ChainConfig) { c.IrregularStateChangeHeight = nil }},
 		{"irregularStateChangeHeight2", func(c *params.ChainConfig) { c.IrregularStateChangeHeight2 = nil }},
 		{"irregularStateChangeHeight3", func(c *params.ChainConfig) { c.IrregularStateChangeHeight3 = nil }},
-		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = big.NewInt(8_000_000) }},
+		{"irregularStateChangeHeight4", func(c *params.ChainConfig) { c.IrregularStateChangeHeight4 = nil }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			disagreeing := stored
